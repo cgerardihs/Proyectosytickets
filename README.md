@@ -95,6 +95,17 @@ Sistema de tickets al estilo Desk365 con gestión de proyectos tipo Jira. Vanill
 - **Nombres de los campos editables por el superadmin**: lápiz en cada título de Configuración → Campos del ticket (Estado, Área solicitante, Tipo de ticket, Categoría técnica, Subcategoría técnica) y una tarjeta para los demás (Prioridad, Asignado a, Contacto, Canal, SLA). Se usan en la lista, el detalle, el alta, los filtros, el inicio y los informes.
 - **Lista de tickets**: cada columna se ordena tocando su encabezado (▲ ascendente / ▼ descendente). La categoría técnica y el área se cambian directo desde la lista, como la prioridad, el estado y el asignado, y también en las acciones masivas.
 
+**Mover un ticket a un proyecto existente (v1.30.0)**
+- En el ticket, botón **Mover a un proyecto** (también en Más). Se elige el proyecto (buscador por clave o nombre) y qué hacer en él:
+  - **Crear una tarea nueva** (de entrada): título = asunto del ticket (editable), descripción = el primer correo con sus imágenes y el origen, **en Standby**, responsable = el líder del proyecto (o el que se elija).
+  - **Sumarlo a una tarea que ya existe** del proyecto (las abiertas).
+- **Estado del ticket**: de entrada, "En espera de desarrollo" (o el estado de espera configurado en Proyectos de desarrollo); se puede dejar como está.
+- **Aviso al usuario** (marcado de entrada, con trato de usted): un mensaje editable con {{tarea}}, {{proyecto}} y {{ticket}}; queda como respuesta en la conversación y sale por correo.
+- El ticket se vincula **a la tarea**, no al proyecto entero, así las reglas por etapas del proyecto no le escriben al usuario por cosas que no son su pedido. Cuando la tarea se finaliza, corre el cierre de ciclo de siempre: nota en el ticket, aviso al agente y reapertura si estaba en espera.
+- Queda una nota en el ticket y en el historial de los dos. Reemplaza a "Vincular a un proyecto existente" del menú Más.
+- Corrección: en el calendario del Portfolio, la capacidad para proyectos de cada persona se calcula con los mismos números redondeados que se muestran, así la cuenta "disponibles − operación − tickets" siempre cierra (en algunos meses daba 0,1 h de diferencia).
+- Sin migración.
+
 **Solo los dominios permitidos crean tickets por correo (v1.29.0)**
 - En Configuración → Portal → Dominios de confianza, la lista acepta **dominios** (`hanseatica.com` o `@hanseatica.com`, con sus subdominios) y también **direcciones puntuales** (`soporte@proveedor.com`), para dejar pasar a alguien externo sin abrir todo su dominio.
 - Casilla nueva **"Solo estos dominios y direcciones crean tickets por correo"**: los correos **nuevos** de cualquier otro remitente entran directo a **Spam**, sin responsable, sin respuesta automática, sin avisos a los agentes y sin pasar por la IA. No se pierde nada: se revisan en la vista Spam.

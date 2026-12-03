@@ -13,7 +13,7 @@ const TASK_STATE_TEXT = { standby: 'Standby', in_progress: 'En curso', test: 'Te
 const ACTION_TEXT = {
   created: 'creó el ticket', replied: 'respondió al contacto', note: 'agregó una nota privada', note_edited: 'editó una nota privada', forwarded: 'reenvió el ticket',
   reopened: 'reabrió el ticket', spam: 'lo marcó como spam', notspam: 'lo quitó de spam', trashed: 'lo envió a la papelera', restored: 'lo restauró',
-  merged: 'lo combinó en otro ticket', merged_from: 'combinó otro ticket en este', sender_not_allowed: 'lo mandó a Spam: el remitente no está en los dominios permitidos', sender_allowed: 'permitió al remitente', time: 'registró tiempo', issue_linked: 'lo vinculó a una tarea de proyecto', project_linked: 'lo vinculó a un proyecto de desarrollo', project_unlinked: 'lo desvinculó de un proyecto', dev_rule: 'Regla de proyecto de desarrollo',
+  merged: 'lo combinó en otro ticket', moved_to_project: 'lo movió a un proyecto', merged_from: 'combinó otro ticket en este', sender_not_allowed: 'lo mandó a Spam: el remitente no está en los dominios permitidos', sender_allowed: 'permitió al remitente', time: 'registró tiempo', issue_linked: 'lo vinculó a una tarea de proyecto', project_linked: 'lo vinculó a un proyecto de desarrollo', project_unlinked: 'lo desvinculó de un proyecto', dev_rule: 'Regla de proyecto de desarrollo',
   resolved_by_contact: 'El contacto lo marcó como resuelto', auto_closed: 'Se cerró automáticamente',
   ai_auto_reply: 'Se envió la respuesta automática', ai_feedback: 'El usuario respondió a la respuesta automática', ai_classified: 'La IA clasificó el ticket al crearlo',
   intune_action: 'envió una acción remota al equipo',
@@ -159,6 +159,7 @@ export async function render(el, [num]) {
       ${aiOn ? `<button class="btn ai-btn ${showCopilot ? 'active' : ''}" data-act="copilot">${icon('sparkles', 15)} Copiloto IA</button>` : ''}
       <button class="btn ${d.following ? 'active' : ''}" data-act="follow" title="${d.following ? 'Dejar de seguir' : 'Seguir'}">${icon('eye', 15)} ${d.following ? 'Siguiendo' : 'Seguir'}</button>
       ${d.projects.length ? '' : `<button class="btn" data-act="to-project">${icon('projects', 15)} Convertir en proyecto</button>`}
+      <button class="btn" data-act="move-project" title="Pasar este pedido a una tarea de un proyecto que ya existe">${icon('forward', 15)} Mover a un proyecto</button>
       <button class="btn" data-act="more">Más ${icon('down', 14)}</button>
       <span class="grow"></span>
       ${t.ai?.feedback === 'yes' ? `<span class="badge" style="--c:#059669">${icon('check', 12)} Le sirvió la respuesta automática</span>` : ''}${t.ai?.feedback === 'no' ? `<span class="badge" style="--c:#d97706">Pidió un agente</span>` : ''}
@@ -564,6 +565,7 @@ export async function render(el, [num]) {
     if (act === 'change-contact') changeContact();
     if (act === 'create-issue') createIssueFromTicket();
     if (act === 'to-project') convertToProject();
+    if (act === 'move-project') moveToProject();
     if (act === 'link-issue') {
       const key = await promptDialog('Clave de la tarea (ej. CRM-12)', { title: 'Vincular tarea existente' });
       if (!key) return;
@@ -572,7 +574,7 @@ export async function render(el, [num]) {
     if (act === 'more') {
       popover(a, `
         <button class="menu-item" data-value="to-project">${icon('projects', 15)} Convertir en proyecto de desarrollo</button>
-        <button class="menu-item" data-value="link-project">${icon('link', 15)} Vincular a un proyecto existente</button>
+        <button class="menu-item" data-value="move-project">${icon('link', 15)} Mover a un proyecto existente…</button>
         <button class="menu-item" data-value="merge">${icon('merge', 15)} Combinar con otros tickets…</button>
         <button class="menu-item" data-value="print">${icon('note', 15)} Imprimir</button>
         ${t.spam ? `<button class="menu-item" data-value="notspam">${icon('undo', 15)} No es spam</button>` : `<button class="menu-item" data-value="spam">${icon('alert', 15)} Marcar como spam</button>`}
@@ -581,7 +583,7 @@ export async function render(el, [num]) {
         onClick: async (v) => {
           try {
             if (v === 'to-project') return convertToProject();
-            if (v === 'link-project') return linkProject();
+            if (v === 'move-project') return moveToProject();
             if (v === 'merge') {
               // v1.21: se elige cuál queda como principal; si este ticket se combina en otro, se va a ese
               return openMergeDialog([t.number], { onDone: (r) => { if (r.into !== t.number) navigate(`#/tickets/${r.into}`); else load(); } });
@@ -689,24 +691,89 @@ export async function render(el, [num]) {
     toast(`Proyecto ${r.project.key} creado con ${r.phases} etapas`);
   }
 
-  async function linkProject() {
-    const projects = state.meta.projects.filter((p) => !p.archived);
+  /** Mover el ticket a un proyecto existente (v1.30): tarea nueva en Standby o una que ya existe, estado y aviso. */
+  async function moveToProject() {
+    const projects = state.meta.projects.filter((p) => !p.archived).sort((x, y) => x.name.localeCompare(y.name));
     if (!projects.length) return toast('Todavía no hay proyectos', 'error');
+    const t = d.ticket;
+    const opKey = newKey();
+    let info;
+    try { info = await api('/ticket-move/info'); } catch (er) { return toastError(er); }
+    const first = (d.contact?.name || '').split(' ')[0];
+    const defaultMsg = `Hola ${first}:\n\nSu pedido {{ticket}} se va a resolver como parte del proyecto "{{proyecto}}" (tarea {{tarea}}). Le vamos a avisar por este medio cuando esté listo.\n\nSaludos.`;
     const md = modal({
-      title: 'Vincular a un proyecto existente',
-      body: `<label class="field"><span>Proyecto</span><select class="input" name="key">${projects.map((p) => `<option value="${esc(p.key)}">${esc(p.key)} · ${esc(p.name)}</option>`).join('')}</select></label>
-        <p class="hint">El ticket va a mostrar el avance por fases (épicas) de ese proyecto.</p>`,
-      footer: '<button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>Vincular</button>',
+      title: 'Mover a un proyecto',
+      wide: true,
+      body: `<div class="mvp">
+        <label class="field"><span>Proyecto</span><input class="input" name="pq" list="mvpProjects" placeholder="Buscá por clave o nombre (ej. CT o Cotizador)" autocomplete="off">
+          <datalist id="mvpProjects">${projects.map((p) => `<option value="${esc(p.key)} · ${esc(p.name)}">`).join('')}</datalist></label>
+        <fieldset class="mvp-mode"><legend>En el proyecto</legend>
+          <label class="check"><input type="radio" name="mode" value="new" checked> <span><b>Crear una tarea nueva</b> <small class="muted">— queda en Standby, con el primer correo como descripción</small></span></label>
+          <label class="check"><input type="radio" name="mode" value="existing"> <span><b>Sumarlo a una tarea que ya existe</b></span></label>
+        </fieldset>
+        <div class="grid2" data-new>
+          <label class="field"><span>Título de la tarea</span><input class="input" name="title" maxlength="200" value="${esc(t.subject)}"></label>
+          <label class="field"><span>Responsable</span><select class="input" name="assignee_id"><option value="lead">El líder del proyecto</option><option value="">— Sin asignar</option>${options(state.meta.users.filter((u) => u.active && u.role !== 'superadmin'), null)}</select></label>
+        </div>
+        <label class="field" data-existing hidden><span>Tarea</span><select class="input" name="issue_key"><option value="">Elegí primero el proyecto</option></select></label>
+        <label class="field"><span>Estado del ticket</span><select class="input" name="status_id"><option value="">Dejarlo como está (${esc(statusById(t.status_id)?.name || '—')})</option>${state.meta.statuses.filter((x) => x.active !== false).map((x) => `<option value="${x.id}" ${info.waiting_status?.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        ${d.contact?.email ? `<label class="check"><input type="checkbox" name="notify" checked> Avisarle a <b>${esc(d.contact.name || d.contact.email)}</b> por correo</label>
+        <label class="field" data-msg><span>Mensaje <small class="muted">— {{tarea}}, {{proyecto}} y {{ticket}} se completan solos</small></span><textarea class="input" name="message" rows="6">${esc(defaultMsg)}</textarea></label>` : '<p class="hint">El ticket no tiene contacto: no se le avisa a nadie.</p>'}
+        <p class="hint">Cuando la tarea se finalice, el ticket recibe una nota automática para avisarle al usuario.</p>
+      </div>`,
+      footer: '<button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>Mover</button>',
     });
-    md.el.querySelector('[data-ok]').addEventListener('click', async () => {
+    const el2 = md.el;
+    const f = (n) => el2.querySelector(`[name=${n}]`);
+    const projectKey = () => { const v = f('pq').value.trim(); const k = v.split('·')[0].trim().toUpperCase(); return projects.find((p) => p.key === k || p.name.toLowerCase() === v.toLowerCase())?.key || ''; };
+    let loadedFor = '';
+    const loadTasks = async () => {
+      const k = projectKey();
+      if (!k || k === loadedFor || f('mode').checked) return;
+      loadedFor = k;
+      const sel = f('issue_key');
+      sel.innerHTML = '<option value="">Cargando…</option>';
       try {
-        const r = await api(`/tickets/${num}/project`, { method: 'POST', body: { project_key: md.el.querySelector('[name=key]').value } });
+        const r = await api(`/ticket-move/info?project=${encodeURIComponent(k)}`);
+        sel.innerHTML = r.tasks.length ? r.tasks.map((x) => `<option value="${esc(x.key)}">${esc(x.key)} · ${esc(x.title)}</option>`).join('') : '<option value="">El proyecto no tiene tareas abiertas</option>';
+      } catch (er) { toastError(er); }
+    };
+    el2.addEventListener('change', (e) => {
+      if (e.target.name === 'mode') {
+        const existing = e.target.value === 'existing';
+        el2.querySelector('[data-new]').hidden = existing;
+        el2.querySelector('[data-existing]').hidden = !existing;
+        loadedFor = '';
+        loadTasks();
+      }
+      if (e.target.name === 'pq') loadTasks();
+      if (e.target.name === 'notify') el2.querySelector('[data-msg]').hidden = !e.target.checked;
+    });
+    f('pq').addEventListener('input', () => { if (projectKey()) loadTasks(); });
+    el2.querySelector('[data-ok]').addEventListener('click', async () => {
+      const k = projectKey();
+      if (!k) return toast('Elegí un proyecto de la lista', 'error');
+      const existing = el2.querySelector('[name=mode]:checked').value === 'existing';
+      if (existing && !f('issue_key').value) return toast('Elegí la tarea', 'error');
+      const a = f('assignee_id').value;
+      const body = {
+        project_key: k,
+        ...(existing ? { issue_key: f('issue_key').value } : { title: f('title').value.trim() || t.subject, ...(a === 'lead' ? {} : { assignee_id: Number(a) || null }) }),
+        status_id: Number(f('status_id').value) || null,
+        notify: Boolean(f('notify')?.checked),
+        message: f('message')?.value || '',
+      };
+      const btn = el2.querySelector('[data-ok]');
+      btn.disabled = true;
+      try {
+        const r = await api(`/tickets/${num}/move-to-project`, { method: 'POST', idempotencyKey: opKey, body });
         md.close();
         d = r.detail;
         draw();
-        toast('Proyecto vinculado');
-      } catch (er) { toastError(er); }
+        toast(`Listo: el ticket quedó en ${r.project.key} como ${r.issue.key}${body.notify ? ' y se le avisó al usuario' : ''}`);
+      } catch (er) { toastError(er); btn.disabled = false; }
     });
+    f('pq').focus();
   }
 
   async function createIssueFromTicket() {
